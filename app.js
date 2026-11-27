@@ -29,6 +29,7 @@ const samples = [
   {title:"Лес в тумане",file:"forest",category:"Природа",author:"Clyde He",photo:"TEND07a9xDg",prompt:"Густой хвойный лес в предрассветном голубом тумане. Тёмные силуэты елей на переднем плане, дальние деревья едва проступают сквозь дымку. Мягкий рассеянный свет, атмосферная фотография.",motion:"Туман медленно движется между елями, камера плавно скользит над лесом."}
 ];
 const WAN = "alibaba/wan-3.0", SEEDANCE = "bytedance/seedance-2.5";
+const WAN_PROMPT_LIMIT = 20000;
 const modelNames = {"openai/gpt-image-2.6-flare":"GPT Image 2.6 Flare","openai/gpt-image-2.6-sunburst":"GPT Image 2.6 Sunburst",[WAN]:"Wan 3.0",[SEEDANCE]:"Seedance 2.5"};
 const refs = {image:[],video:[]};
 const legacyRefCount = {image:0,video:0};
@@ -83,7 +84,7 @@ function setMode(next,initial=false){
     opts("quality",Object.entries(qualities),d.quality||"medium");
   }
   $("sound").value=d.sound||"on";
-  $("videoExtra").hidden=!video;$("prompt").value=d.prompt||"";$("prompt").maxLength=video?20000:32000;
+  $("videoExtra").hidden=!video;$("prompt").value=d.prompt||"";
   $("files").accept=video?".jpg,.jpeg,.png,.webp,.bmp,.mp4,.mov,.wav,.mp3":".jpg,.jpeg,.png,.webp";
   $("mentionHint").textContent=video?t("В промпте можно писать img1, video1 и audio1. Введите @ для выбора."):t("В промпте можно писать img1, img2 и дальше. Введите @ для выбора.");
   $("fileHint").textContent=video?t("Фото, MP4, MOV, MP3, WAV. При генерации файлы попадут в TempFile по открытой ссылке на 6 часов."):t("JPG, PNG, WebP · до 16 изображений");
@@ -107,7 +108,14 @@ function estimate(){
   return Router.outputTokens($("size").value,$("quality").value)*rate;
 }
 function refresh(){
-  $("count").textContent=$("prompt").value.length.toLocaleString(uiLocale());
+  const prompt = $("prompt"), model = $("model").value;
+  const limit = model === SEEDANCE ? null : model === WAN ? WAN_PROMPT_LIMIT : 32000;
+  if (limit === null) prompt.removeAttribute("maxlength");
+  else if (prompt.maxLength !== limit) prompt.maxLength = limit;
+  const length = prompt.value.length, count = length.toLocaleString(uiLocale());
+  const formattedLimit = limit?.toLocaleString(uiLocale());
+  $("count").textContent = limit === null ? count : count + " / " + formattedLimit;
+  prompt.setCustomValidity(limit !== null && length > limit ? t("Сократите промпт. Лимит символов — ") + formattedLimit + "." : "");
   const cost=estimate();$("estimate").textContent=Number.isFinite(cost)?"≈ "+money(cost):t("Нет тарифа");
   $("generate").disabled=checking;$("language").disabled=checking;
 }
@@ -116,7 +124,7 @@ function showSamples(){
   for(const s of samples){
     const choose=button("",()=>{
       $("prompt").value=t(s.prompt)+(mode==="video"?" "+t(s.motion):"");
-      $("prompt").setCustomValidity("");mentionEditor.paint();mentionEditor.close();refresh();
+      mentionEditor.paint();mentionEditor.close();refresh();
       $("modal").close();$("prompt").focus();
     },"sample-choice");
     const image=node("img");image.src="assets/"+s.file+".jpg";image.alt="";
@@ -181,7 +189,6 @@ function priceInfo(){
 function setRefOrder(next){
   renumberReferences(refs[mode],next,$("prompt"));
   refs[mode]=next;
-  $("prompt").setCustomValidity("");
 }
 function labelRef(row,ref){
   const tag=row.querySelector(".ref-tag");
@@ -685,6 +692,10 @@ async function generate(event){
   const ref=refs[mode].slice(),model=$("model").value,video=mode==="video",duration=Number($("quality").value);
   const resolved=resolvePrompt(prompt,ref);
   if(resolved.missing.length){feedback(t("Упоминание без вложения: ")+resolved.missing.join(", ")+t(". Удалите его или выберите референс через @."),true);$("prompt").focus();return;}
+  if(model===WAN && resolved.prompt.length>WAN_PROMPT_LIMIT){
+    feedback(t("Промпт для Wan с учётом названий референсов превышает 20 000 символов. Сократите текст."),true);
+    $("prompt").focus();return;
+  }
   const invalid=referenceError(ref,model);if(invalid){feedback(invalid,true);return;}
   if(model===WAN && duration+ref.filter(r=>r.kind==="video").reduce((n,r)=>n+r.duration,0)>30.02){feedback(t("Входные видео и готовый ролик вместе должны длиться не больше 30 секунд. Уменьшите длительность."),true);return;}
   const token=key,price=estimate()||0;
@@ -750,7 +761,6 @@ initializeLanguage();
 $("language").onchange=()=>{
   setLanguage($("language").value);
   setMode(mode);
-  $("prompt").setCustomValidity("");
   feedback("");$("balance").textContent=accountLabel();generationFeed.changeLanguage();
   document.querySelectorAll("button[data-label]").forEach(b=>{b.textContent=t(b.dataset.label);});
 };
@@ -768,7 +778,7 @@ $("modal").addEventListener("close",()=>{if(!$("modal").open)clearDialog();});
 $("modal").onclick=e=>{if(e.target===$("modal")){const r=$("modal").getBoundingClientRect();if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)$("modal").close();}};
 $("imageTab").onclick=()=>setMode("image");$("videoTab").onclick=()=>setMode("video");
 $("model").onchange=()=>{if(mode==="video"){videoOptions($("size").value,$("quality").value,$("ratio").value);$("fileError").textContent=referenceError(refs.video,$("model").value);}refresh();};
-$("generator").oninput=()=>{$("prompt").setCustomValidity("");refresh();};$("generator").onchange=refresh;$("generator").onsubmit=generate;
+$("generator").oninput=refresh;$("generator").onchange=refresh;$("generator").onsubmit=generate;
 $("dropzone").onclick=()=>$("files").click();$("files").onchange=e=>addFiles([...e.target.files]);
 for(const type of ["dragenter","dragover","dragleave","drop"])$("dropzone").addEventListener(type,e=>{
   e.preventDefault();$("dropzone").classList.toggle("hover",type==="dragenter"||type==="dragover");

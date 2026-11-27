@@ -111,6 +111,8 @@ const english={
   "Не удалось связаться с сервисом. Проверьте соединение.": "Could not reach the service. Check your connection.",
   " Перед повторной отправкой проверьте Activity в OpenRouter.": " Check OpenRouter Activity before submitting again.",
   "Опишите сцену.": "Describe your scene.",
+  "Сократите промпт. Лимит символов — ": "Shorten the prompt. Character limit: ",
+  "Промпт для Wan с учётом названий референсов превышает 20 000 символов. Сократите текст.": "The Wan prompt exceeds 20,000 characters after expanding reference names. Shorten the text.",
   "Упоминание без вложения: ": "Missing reference: ",
   ". Удалите его или выберите референс через @.": ". Remove the mention or choose an attached reference with @.",
   "Входные видео и готовый ролик вместе должны длиться не больше 30 секунд. Уменьшите длительность.": "Input videos and the generated clip must total 30 seconds or less. Shorten the clip.",
