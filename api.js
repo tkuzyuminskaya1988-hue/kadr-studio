@@ -36,49 +36,71 @@ const Router = (() => {
       r.readAsDataURL(file);
     });
   }
-  const uploads=new WeakMap();
-  async function upload(refs) {
-    const needed=refs.filter(r=>!r.url || r.expiry<Date.now()+600000);
-    const fresh=needed.filter(r=>!uploads.has(r));
-    for(let start=0;start<fresh.length;start+=20){
-      const batch=fresh.slice(start,start+20);
-      const task=uploadBatch(batch).finally(()=>batch.forEach(ref=>uploads.delete(ref)));
-      batch.forEach(ref=>uploads.set(ref,task));
-    }
-    await Promise.all(needed.map(ref=>uploads.get(ref)));
-  }
-  async function uploadBatch(needed) {
+  const maxActiveUploads = 2;
+  const uploads = new WeakMap(), waitingUploads = [];
+  let activeUploads = 0;
+
+  async function uploadFile(ref) {
     const form = new FormData();
-    // TempFile can recode Unicode multipart filenames. Use distinct ASCII names on the wire.
-    const files = needed.map((ref,index) => {
-      const extension = ref.file.name.match(/\.[a-z0-9]+$/i)?.[0].toLowerCase() || "";
-      const uploadName = "reference-" + (index+1) + extension;
-      form.append("files",ref.file,uploadName);
-      return {ref,uploadName};
-    });
+    // TempFile can recode Unicode multipart filenames. Send an ASCII name on the wire.
+    const extension = ref.file.name.match(/\.[a-z0-9]+$/i)?.[0].toLowerCase() || "";
+    const uploadName = "reference" + extension;
+    form.append("files",ref.file,uploadName);
     form.append("expiryHours","6");
-    const response = await fetch("https://tempfile.org/api/upload/local", {
-      method:"POST",body:form,credentials:"omit",signal:AbortSignal.timeout(300000)
-    });
+    let response;
+    try {
+      response = await fetch("https://tempfile.org/api/upload/local", {
+        method:"POST",body:form,credentials:"omit",signal:AbortSignal.timeout(300000)
+      });
+    } catch {
+      throw uiError(() => t("Не удалось загрузить файл в TempFile — ") + ref.file.name);
+    }
+    if (response.status === 413) {
+      throw uiError(() => t("TempFile отклонил файл из-за размера — ") + ref.file.name + " (HTTP 413).");
+    }
     const data = await response.json().catch(() => ({}));
-    if (!response.ok || !data.success || !Array.isArray(data.files) || data.files.length !== files.length) {
-      throw uiError(()=>t("Загрузка в TempFile не завершена. ") + (data.error || t("Код ") + response.status) + t(". Повторите загрузку."));
+    if (!response.ok || !data.success) {
+      throw uiError(() => t("Не удалось загрузить файл в TempFile — ") + ref.file.name + " (" + (data.error || "HTTP " + response.status) + ").");
     }
-    const uploaded = new Map(data.files.map(file=>[file.name,file]));
-    for (const {ref,uploadName} of files) {
-      const found = uploaded.get(uploadName);
-      if (!found || Number(found.size)!==ref.file.size || typeof found.id!=="string" || !/^[a-zA-Z0-9_-]+$/.test(found.id)) {
-        throw uiError(()=>t("TempFile не подтвердил файл ") + ref.file.name);
-      }
+    const file = data.files?.[0];
+    if (!Array.isArray(data.files) || data.files.length !== 1 || file?.name !== uploadName ||
+        Number(file.size) !== ref.file.size || typeof file.id !== "string" || !/^[a-zA-Z0-9_-]+$/.test(file.id)) {
+      throw uiError(() => t("TempFile не подтвердил файл ") + ref.file.name);
     }
-    for (const {ref,uploadName} of files) {
-      const found = uploaded.get(uploadName);
-      ref.url = "https://tempfile.org/" + found.id + "/download";
-      ref.expiry = Number(found.expiryTime) || Date.now()+6*3600000;
+    ref.url = "https://tempfile.org/" + file.id + "/download";
+    ref.expiry = Number(file.expiryTime) || Date.now() + 6*3600000;
+  }
+
+  async function uploadWithSlot(ref) {
+    if (activeUploads < maxActiveUploads) activeUploads++;
+    else await new Promise(resolve => waitingUploads.push(resolve));
+    try {
+      await uploadFile(ref);
+    } finally {
+      const next = waitingUploads.shift();
+      if (next) next(); // Hand the occupied slot directly to the next file.
+      else activeUploads--;
     }
   }
-  async function inputs(refs, mode) {
-    if (mode === "video") await upload(refs);
+
+  async function upload(refs, onProgress) {
+    const needed = refs.filter(ref => !ref.url || ref.expiry < Date.now() + 600000);
+    let completed = refs.length - needed.length;
+    onProgress?.(completed, refs.length);
+    const results = await Promise.allSettled(needed.map(async ref => {
+      if (!uploads.has(ref)) {
+        const task = uploadWithSlot(ref).finally(() => uploads.delete(ref));
+        uploads.set(ref, task);
+      }
+      await uploads.get(ref);
+      completed++;
+      onProgress?.(completed, refs.length);
+    }));
+    const failed = results.find(result => result.status === "rejected");
+    if (failed) throw failed.reason;
+  }
+  async function inputs(refs, mode, onProgress) {
+    if (mode === "video") await upload(refs, onProgress);
     return Promise.all(refs.map(async ref => {
       const type = ref.kind + "_url";
       return {type, [type]: {url: mode === "video" ? ref.url : await asDataURL(ref.file)}};

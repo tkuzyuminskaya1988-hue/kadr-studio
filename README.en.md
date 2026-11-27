@@ -64,6 +64,8 @@ Image mode accepts JPG, PNG and WebP. Video mode also accepts BMP, MP4, MOV, MP3
 
 For image generation, the browser sends reference images directly to OpenRouter as part of the request. For video generation, starting a job uploads attached references to TempFile and passes public HTTPS links to OpenRouter. The studio requests a six-hour expiry. Anyone who receives a link can open it while it is valid.
 
+Each video reference uploads in its own request. Up to two files upload at a time per tab, even across multiple jobs. Each job card shows how many files are ready. The model receives the links in the order you chose when you started the job. If an upload fails, starting again with the same attachments reuses the links that are already ready and still valid.
+
 ## History, API keys and charges
 
 | Item | What happens |

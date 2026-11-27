@@ -526,13 +526,19 @@ function createFeed(){
     if(card.ready)return;
     card.frame.classList.add("working-frame");
     const spin=node("span",undefined,"job-spinner");spin.setAttribute("aria-hidden","true");
-    card.statusKey="Подготовка…";card.status=node("span",t(card.statusKey),"job-status");card.status.setAttribute("role","status");
+    card.status=node("span",undefined,"job-status");card.status.setAttribute("role","status");
+    progress(item.id,"Подготовка…");
     card.inFlight=true;
     card.frame.replaceChildren(spin,card.status);card.actions.replaceChildren(card.remove);card.actions.hidden=false;
     if(filter!=="all" && filter!==item.mode)filter="all";
     updateFilter();$("feed").scrollTop=0;
   }
-  function progress(id,message){const card=cards.get(id);if(card?.status && !card.ready){card.statusKey=message;card.status.textContent=t(message);}}
+  function progress(id,message){
+    const card=cards.get(id);
+    if(!card?.status || card.ready)return;
+    card.statusMessage=typeof message==="function"?message:()=>t(message);
+    card.status.textContent=card.statusMessage();
+  }
   function fail(id,message,recheck){
     const card=cards.get(id);if(!card || card.ready)return;
     card.status=null;card.stateKey=recheck?"Проверка приостановлена":"Ошибка";
@@ -586,7 +592,7 @@ function createFeed(){
         card.cost.textContent=costLabel(card.item);
         card.el.querySelector(".expand-result").setAttribute("aria-label",t("Открыть результат"));
         if(card.blob)card.error.textContent=t("Не удалось сохранить в историю. Скачайте файл до закрытия вкладки.");
-      }else if(card.status)card.status.textContent=t(card.statusKey);
+      }else if(card.status)card.status.textContent=card.statusMessage();
       else if(card.failure){
         card.frame.querySelector(".job-state").textContent=t(card.stateKey);
         card.actions.querySelector(".history-error").textContent=card.failure();
@@ -717,7 +723,12 @@ async function generate(event){
   const progress=message=>generationFeed?.progress(item.id,message);
   let submitting=false;
   try{
-    if(ref.length){progress(video?"Загружаем референсы…":"Подготавливаем референсы…");payload.input_references=await Router.inputs(ref,item.mode);}
+    if(ref.length){
+      if(!video)progress("Подготавливаем референсы…");
+      payload.input_references=await Router.inputs(ref,item.mode,(completed,total)=>{
+        progress(()=>t("Загружено {done} из {total}").replace("{done}",completed).replace("{total}",total));
+      });
+    }
     progress(video?"Отправляем видео в очередь…":"Генерируем изображение…");
     submitting=true;const result=await Router.request(video?"/videos":"/images",token,payload);submitting=false;
     if(video){
